@@ -62,6 +62,22 @@ Set CHROMIUM_PATH if Chromium is installed elsewhere. It checks login, month fil
 6. Use `deploy/nginx.conf`, replacing the API hostname. Verify `sudo nginx -t`, then use Certbot to obtain HTTPS for that hostname and redirect HTTP to HTTPS. Set `TRUST_PROXY=1` only when the API is accessible solely through the trusted local Nginx proxy.
 7. Check `/api/v1/health`, sign in, create a shop/person, and exercise monthly queries/validation before accepting real records.
 
+### API CI/CD
+
+`.github/workflows/ci-cd.yml` runs server tests (against a disposable `pawhub_test` Postgres service container) on every push and pull request targeting `main`. On a push to `main`, after tests pass, a `deploy` job runs under the GitHub `production` environment, which should have required reviewers configured (Settings → Environments → production) so each deploy needs manual approval before it proceeds.
+
+The deploy job SSHes into the EC2 box and runs `deploy/deploy.sh`, which resets `/opt/pawhub` to `origin/main` (production always mirrors `main`; do not hand-edit files on the box), installs production dependencies, runs migrations, restarts the `pawhub` systemd service, and polls `/api/v1/health` before succeeding.
+
+One-time setup:
+
+1. Open port 22 on the EC2 security group to [GitHub Actions' published IP ranges](https://api.github.com/meta) (the `actions` key) instead of a single IP, since GitHub-hosted runners don't have a fixed address. Key-only auth stays required.
+2. Add the deploy keypair's public key to the `pawhub` user's `~/.ssh/authorized_keys` on the box.
+3. Grant the `pawhub` user passwordless sudo for exactly the restart command, e.g. in `/etc/sudoers.d/pawhub-deploy`:
+   ```
+   pawhub ALL=(root) NOPASSWD: /usr/bin/systemctl restart pawhub
+   ```
+4. In the GitHub repo, create an environment named `production` with required reviewers, and add these secrets (scoped to that environment): `DEPLOY_SSH_KEY` (the private key), `DEPLOY_HOST`, `DEPLOY_USER` (`pawhub`), and optionally `DEPLOY_PORT` if not 22.
+
 ### Static manager site on S3 / CloudFront
 
 Use a dedicated **private website bucket**, CloudFront with Origin Access Control, HTTPS and `index.html` as the default root object. Do not use an HTTP-only S3 website endpoint with a production login page. SPA navigation is in-app, invitations use a URL fragment and root index, so no arbitrary path fallback is required.
