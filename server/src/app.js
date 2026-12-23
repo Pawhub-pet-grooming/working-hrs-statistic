@@ -803,8 +803,25 @@ async function summary(req, c = pool) {
   const f = filters(req);
   return (
     await c.query(
-      `SELECT wa.login_code AS "workerId",wa.name AS worker_name,sa.login_code AS "shopId",s.name AS shop_name,COALESCE(sum(g.hrs) FILTER(WHERE g.status='CONFIRMED'),0)::numeric(12,2)::text AS "confirmedHrs",count(*) FILTER(WHERE g.status='PENDING')::int AS "pendingSegmentCount",count(*) FILTER(WHERE g.status='INVALID')::int AS "invalidSegmentCount" FROM work_segments g JOIN workers w ON w.id=g.worker_id JOIN accounts wa ON wa.id=w.account_id JOIN shops s ON s.id=g.shop_id JOIN accounts sa ON sa.id=s.account_id LEFT JOIN attendance_records rr ON rr.id=COALESCE(g.sign_in_record_id,g.sign_out_record_id) WHERE ${recordScopeSql} AND COALESCE(g.start_at,rr.effective_occurred_at)>=$3 AND COALESCE(g.start_at,rr.effective_occurred_at)<$4 AND ($5::text IS NULL OR sa.login_code=$5) AND ($6::text IS NULL OR wa.login_code=$6) GROUP BY wa.login_code,wa.name,sa.login_code,s.name ORDER BY wa.name`,
-      f,
+      `WITH seg AS (
+         SELECT g.worker_id,g.shop_id,COALESCE(sum(g.hrs) FILTER(WHERE g.status='CONFIRMED'),0)::numeric(12,2)::text AS "confirmedHrs",count(*) FILTER(WHERE g.status='PENDING')::int AS "pendingSegmentCount",count(*) FILTER(WHERE g.status='INVALID')::int AS "invalidSegmentCount"
+         FROM work_segments g JOIN workers w ON w.id=g.worker_id JOIN accounts wa ON wa.id=w.account_id JOIN shops s ON s.id=g.shop_id JOIN accounts sa ON sa.id=s.account_id LEFT JOIN attendance_records rr ON rr.id=COALESCE(g.sign_in_record_id,g.sign_out_record_id)
+         WHERE ${recordScopeSql} AND COALESCE(g.start_at,rr.effective_occurred_at)>=$3 AND COALESCE(g.start_at,rr.effective_occurred_at)<$4 AND ($5::text IS NULL OR sa.login_code=$5) AND ($6::text IS NULL OR wa.login_code=$6)
+         GROUP BY g.worker_id,g.shop_id
+       ), days AS (
+         SELECT r.worker_id,r.shop_id,count(DISTINCT (r.effective_occurred_at AT TIME ZONE $7)::date)::int AS "workingDays"
+         FROM attendance_records r JOIN workers w ON w.id=r.worker_id JOIN accounts wa ON wa.id=w.account_id JOIN shops s ON s.id=r.shop_id JOIN accounts sa ON sa.id=s.account_id
+         WHERE ${recordScopeSql} AND NOT r.confirmed_deleted AND NOT r.effective_deleted AND r.effective_occurred_at>=$3 AND r.effective_occurred_at<$4 AND ($5::text IS NULL OR sa.login_code=$5) AND ($6::text IS NULL OR wa.login_code=$6)
+         GROUP BY r.worker_id,r.shop_id
+       )
+       SELECT wa.login_code AS "workerId",wa.name AS worker_name,sa.login_code AS "shopId",s.name AS shop_name,COALESCE(days."workingDays",0)::int AS "workingDays",COALESCE(seg."confirmedHrs",'0.00') AS "confirmedHrs",COALESCE(seg."pendingSegmentCount",0)::int AS "pendingSegmentCount",COALESCE(seg."invalidSegmentCount",0)::int AS "invalidSegmentCount"
+       FROM seg FULL OUTER JOIN days ON days.worker_id=seg.worker_id AND days.shop_id=seg.shop_id
+       JOIN workers w ON w.id=COALESCE(seg.worker_id,days.worker_id)
+       JOIN accounts wa ON wa.id=w.account_id
+       JOIN shops s ON s.id=COALESCE(seg.shop_id,days.shop_id)
+       JOIN accounts sa ON sa.id=s.account_id
+       ORDER BY wa.name,s.name`,
+      [...f, zone],
     )
   ).rows;
 }
@@ -1140,7 +1157,7 @@ app.post("/api/v1/manager/reports/pdf", async (req, res) => {
     doc
       .moveDown()
       .text(
-        `${g.workerId} | ${g.shopId} | ${g.confirmedHrs} hrs | pending ${g.pendingSegmentCount} | errors ${g.invalidSegmentCount}`,
+        `${g.workerId} | ${g.shopId} | ${g.workingDays ?? 0} days | ${g.confirmedHrs} hrs | pending ${g.pendingSegmentCount} | errors ${g.invalidSegmentCount}`,
       );
   if (b.reportType === "ATTENDANCE")
     for (const r of data.snapshot.records)

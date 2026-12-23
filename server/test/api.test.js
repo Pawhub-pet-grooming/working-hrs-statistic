@@ -205,6 +205,7 @@ test(
         "/manager/attendance/summary?month=2026-10&shopId=" + shopCode,
       );
       assert.equal(totals.data.data.groups[0].confirmedHrs, "8.00");
+      assert.equal(totals.data.data.groups[0].workingDays, 1);
       const pdf = await post("/manager/reports/pdf", {
         operationId: randomUUID(),
         month: "2026-10",
@@ -472,11 +473,15 @@ test(
       assert.ok(
         otherQueue.data.data.some((r) => r.issue_code === "MISSING_SIGN_IN"),
       );
-      assert.equal(
-        (await get("/manager/attendance/summary?month=2026-10&shopId=" + code2))
-          .data.data.groups[0].confirmedHrs,
-        "0.00",
-      );
+      const shop2Summary = (
+        await get("/manager/attendance/summary?month=2026-10&shopId=" + code2)
+      ).data.data.groups[0];
+      assert.equal(shop2Summary.confirmedHrs, "0.00");
+      assert.equal(shop2Summary.workingDays, 1);
+      const shop1Summary = (
+        await get("/manager/attendance/summary?month=2026-10&shopId=" + shopCode)
+      ).data.data.groups[0];
+      assert.equal(shop1Summary.workingDays, 5);
       // Employee website uses the same credentials and scoped app endpoints.
       const employeeLogin = await post("/auth/login", { accountId: workerCode, password }, null);
       assert.equal(employeeLogin.status, 200);

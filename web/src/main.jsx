@@ -545,20 +545,25 @@ function App() {
                 headers={[
                   "Person",
                   "Shop",
+                  t("Working days", "工作天数"),
                   "Confirmed hrs",
                   "Pending",
                   "Errors",
                 ]}
                 rows={rows.map((r) => [
-                  r.worker_name + " · " + r.workerId,
+                  r.worker_name + (r.workerId ? " · " + r.workerId : ""),
                   r.shop_name,
+                  r.workingDays ?? 0,
                   r.confirmedHrs,
                   r.pendingSegmentCount,
                   r.invalidSegmentCount,
                 ])}
               />
               <p className="text-secondary mt-3">
-                Pending and invalid periods are excluded from confirmed hours.
+                {t(
+                  "Pending and invalid periods are excluded from confirmed hours. Working days count each day with at least one attendance record.",
+                  "待审核和异常时段不计入已确认工时。工作天数按当天有任意打卡记录即计为 1 天统计。",
+                )}
               </p>
             </>
           )}
