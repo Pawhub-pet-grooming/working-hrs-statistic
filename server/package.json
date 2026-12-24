@@ -7,7 +7,7 @@
     "start": "node src/index.js",
     "migrate": "node src/migrate.js",
     "bootstrap": "node src/bootstrap.js",
-    "test": "node --test"
+    "test": "node --test --test-concurrency=1"
   },
   "dependencies": {
     "@aws-sdk/client-s3": "^3.1147.0",

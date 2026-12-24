@@ -840,7 +840,7 @@ test(
         assert.equal(typeRequest.data.data.validationStatus, "PENDING");
         assert.deepEqual((await post("/attendance-adjustments", changeTypeBody, employeeToken)).data, typeRequest.data);
         assert.equal((await typeDraftRecord()).sign_type, "SIGN_IN");
-        const firstProposal = (await get(employeeQuery, employeeToken)).data.data.items.find(r => r.id === typeDraftId);
+        const firstProposal = (await get(removedQuery, employeeToken)).data.data.items.find(r => r.id === typeDraftId);
         for (const action of ["UPDATE", "DELETE", "UPDATE"]) {
           const currentProposal = await typeDraftRecord();
           const revised = await post("/attendance-adjustments", { operationId: randomUUID(), action, recordId: typeDraftId,
@@ -853,7 +853,7 @@ test(
         assert.equal((await post(`/manager/validations/${typeRequest.data.data.adjustmentId}/decision`, {
           operationId: randomUUID(), expectedRecordVersion: firstProposal.version, decision: "APPROVE",
         })).status, 409);
-        const queryPending = (await get(employeeQuery, employeeToken)).data.data.items.find(r => r.id === typeDraftId);
+        const queryPending = (await get(removedQuery, employeeToken)).data.data.items.find(r => r.id === typeDraftId);
         assert.equal(queryPending.pending_sign_type, "SIGN_OUT");
         assert.equal((await post(`/manager/validations/${typeRequest.data.data.adjustmentId}/decision`, {
           operationId: randomUUID(), expectedRecordVersion: queryPending.version, decision,
@@ -871,13 +871,16 @@ test(
         operationId: randomUUID(), action, recordId: exportedRecord.id, expectedVersion: exportedRecord.version,
         occurredAt: exportedRecord.effective_occurred_at }, employeeToken)).status, 403);
 
-      const exportBody = { operationId: randomUUID(), shopId: shopCode, fromDate: "2026-10-01", toDate: "2026-10-31",
+      const exportMonthStart = DateTime.fromISO(currentDay, { zone: "Pacific/Auckland" }).startOf("month").toISODate();
+      const exportMonthEnd = DateTime.fromISO(currentDay, { zone: "Pacific/Auckland" }).endOf("month").toISODate();
+      const exportTooFar = DateTime.fromISO(exportMonthStart, { zone: "Pacific/Auckland" }).plus({ months: 2 }).toISODate();
+      const exportBody = { operationId: randomUUID(), shopId: shopCode, fromDate: exportMonthStart, toDate: exportMonthEnd,
         records: [{ id: exportedRecord.id, version: exportedRecord.version }] };
       assert.equal((await post("/attendance/exports", exportBody, ml.data.data.sessionToken)).status, 409);
       assert.equal((await post("/attendance/exports", exportBody, otherRelogin.data.data.sessionToken)).status, 409);
       assert.equal((await post("/attendance/exports", { ...exportBody, recipientEmail: "attacker@test.invalid" }, employeeToken)).status, 422);
       assert.equal((await post("/attendance/exports", { ...exportBody, records: [{ id: exportedRecord.id, version: exportedRecord.version - 1 }] }, employeeToken)).status, 409);
-      assert.equal((await post("/attendance/exports", { ...exportBody, toDate: "2026-12-01" }, employeeToken)).status, 422);
+      assert.equal((await post("/attendance/exports", { ...exportBody, toDate: exportTooFar }, employeeToken)).status, 422);
       const queuedExport = await post("/attendance/exports", exportBody, employeeToken);
       assert.equal(queuedExport.status, 202);
       assert.equal(queuedExport.data.data.status, "QUEUED");
@@ -886,7 +889,7 @@ test(
       assert.equal((await pool.query("SELECT count(*) FROM attendance_export_jobs")).rows[0].count, "1");
       const exportJob = (await pool.query("SELECT * FROM attendance_export_jobs WHERE id=$1", [queuedExport.data.data.exportId])).rows[0];
       const exportShopName = (await pool.query("SELECT name FROM shops WHERE id=$1", [exportedRecord.shop_id])).rows[0].name;
-      assert.equal(exportJob.subject, `Pawhub ${exportShopName} 2026-10-01 - 2026-10-31 attendence record`);
+      assert.equal(exportJob.subject, `Pawhub ${exportShopName} ${exportMonthStart} - ${exportMonthEnd} attendence record`);
       assert.equal(exportJob.snapshot_data.records.length, 1);
       assert.equal(exportJob.snapshot_data.records[0].sign_type, "SIGN_OUT");
       // Inject a local mail transport: no real emails are sent by integration tests.
